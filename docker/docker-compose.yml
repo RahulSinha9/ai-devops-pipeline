@@ -1,0 +1,56 @@
+version: "3.9"
+
+services:
+
+  # ── API Service ───────────────────────────────────────────────────────────────
+  api:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    container_name: ai-pipeline-api
+    ports:
+      - "8000:8000"
+    volumes:
+      - ../models:/app/models:ro
+    env_file:
+      - ../.env
+    environment:
+      - APP_ENV=dev
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # ── Prometheus (monitoring profile) ─────────────────────────────────────────
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: ai-pipeline-prometheus
+    profiles: [monitoring]
+    volumes:
+      - ../monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "9090:9090"
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.retention.time=7d"
+    restart: unless-stopped
+
+  # ── Grafana (monitoring profile) ─────────────────────────────────────────────
+  grafana:
+    image: grafana/grafana:latest
+    container_name: ai-pipeline-grafana
+    profiles: [monitoring]
+    ports:
+      - "3000:3000"
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+    volumes:
+      - grafana_data:/var/lib/grafana
+    depends_on:
+      - prometheus
+    restart: unless-stopped
+
+volumes:
+  grafana_data:

@@ -1,0 +1,79 @@
+name: Scheduled Model Retraining
+
+on:
+  schedule:
+    - cron: "0 2 * * 0"   # Every Sunday at 02:00 UTC
+  workflow_dispatch:        # Allow manual trigger
+    inputs:
+      n_estimators:
+        description: "Number of trees"
+        default: "100"
+      force_deploy:
+        description: "Deploy even if metrics didn't improve"
+        type: boolean
+        default: false
+
+jobs:
+  retrain:
+    name: Retrain & Evaluate Model
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Train model
+        run: |
+          python scripts/train.py \
+            --n-estimators ${{ github.event.inputs.n_estimators || '100' }} \
+            --output models/ \
+            --version "ci-$(date +%Y%m%d)"
+
+      - name: Evaluate model
+        run: |
+          python scripts/evaluate.py \
+            --model models/$(ls -t models/ | head -1) \
+            --output reports/eval.json
+
+      - name: Check accuracy threshold
+        run: |
+          python - <<'EOF'
+          import json, sys
+          with open("reports/eval.json") as f:
+              report = json.load(f)
+          acc = report["accuracy"]
+          print(f"Accuracy: {acc}")
+          if acc < 0.75:
+              print("❌ Accuracy below threshold (0.75). Aborting.")
+              sys.exit(1)
+          print("✅ Accuracy meets threshold.")
+          EOF
+
+      - name: Upload new model artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: trained-model-${{ github.run_number }}
+          path: models/
+
+      - name: Upload eval report
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-report-${{ github.run_number }}
+          path: reports/eval.json
+
+      - name: Commit model to repo (optional)
+        if: github.ref == 'refs/heads/main'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add models/
+          git diff --cached --quiet || git commit -m "chore: retrain model [skip ci]"
+          git push
